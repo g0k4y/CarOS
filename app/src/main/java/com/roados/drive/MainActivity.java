@@ -28,9 +28,9 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 
 public class MainActivity extends Activity {
-    private static final int BG = 0xFF10171D, PANEL = 0xFF19252C, PANEL2 = 0xFF21323B;
-    private static final int ACCENT = 0xFF72E4C3, INK = 0xFFF2F7F7, MUTED = 0xFFA7B8C0;
-    private static final int LINE = 0xFF34454E, AMBER = 0xFFEDC283;
+    private static final int BG = 0xFF101016, PANEL = 0xFF202029, PANEL2 = 0xFF34343F;
+    private static final int ACCENT = 0xFFFF5577, INK = 0xFFFFFFFF, MUTED = 0xFFC5C5D0;
+    private static final int LINE = 0xFF555563, AMBER = 0xFFEDC283;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
     private MediaBridge media;
@@ -45,6 +45,14 @@ public class MainActivity extends Activity {
     private long length;
     private int tab = 0;
     private MediaMetadata lastArtwork;
+    private LinearLayout playerPanel;
+    private String artKey = "";
+    private int artGeneration;
+    private final java.util.concurrent.ExecutorService artWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private boolean seekPending;
+    private long seekTarget, seekUntil;
+    @Override protected void onDestroy() { artGeneration++; artWorker.shutdownNow(); super.onDestroy(); }
+
     private float uiScale = 1f;
 
     private final BroadcastReceiver events = new BroadcastReceiver() {
@@ -127,13 +135,13 @@ public class MainActivity extends Activity {
     }
     private GradientDrawable cardShape() {
         GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{PANEL, 0xFF172229});
+                new int[]{PANEL, 0xFF181820});
         g.setCornerRadius(dp(19));
         g.setStroke(dp(1), LINE);
         return g;
     }
     private void clickStyle(View v, int color, int radius) {
-        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x3372E4C3),
+        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF),
                 shape(color, radius), shape(Color.WHITE, radius)));
         v.setFocusable(true);
         v.setClickable(true);
@@ -202,7 +210,7 @@ public class MainActivity extends Activity {
     private void clearRefs() {
         song = artist = album = source = elapsed = duration = emptyHint = play = prev = next = null;
         artwork = null; artworkFallback = null; progress = null; connectionInfo = null;
-        dragging = false; lastArtwork = null;
+        dragging = false; lastArtwork = null; artKey = ""; artGeneration++; playerPanel = null; seekPending = false;
     }
     private void selectTab(int selected) {
         if (tab == selected) return;
@@ -236,7 +244,7 @@ public class MainActivity extends Activity {
         uiScale = Math.max(0.78f, Math.min(1f, Math.min(w / 760f, h / 460f)));
 
         LinearLayout root = column();
-        root.setBackgroundColor(BG);
+        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xFF30213C, BG, 0xFF17243A}));
         root.setPadding(dp(15), dp(7), dp(15), dp(9));
 
         LinearLayout top = row();
@@ -245,7 +253,7 @@ public class MainActivity extends Activity {
         logo.setBackground(shape(ACCENT, 10));
         top.addView(logo, new LinearLayout.LayoutParams(dp(36), dp(36)));
         space(top, 9);
-        top.addView(text("RoadOS", 24, INK, true));
+        top.addView(text("RoadOS", 20, INK, true));
         fill(top);
         status = line("", 14, MUTED, true);
         top.addView(status);
@@ -262,7 +270,7 @@ public class MainActivity extends Activity {
         LinearLayout content = row();
         content.setGravity(Gravity.TOP);
         LinearLayout nav = column();
-        nav.setBackground(shape(0xFF162128, 16));
+        nav.setBackground(shape(0xFF202029, 16));
         nav.setPadding(dp(5), dp(5), dp(5), dp(5));
         String[] labels = {"Medya", "Bağlantı", "Uygulamalar", "Ayarlar"};
         int[] icons = {0, 1, 2, 3};
@@ -279,12 +287,12 @@ public class MainActivity extends Activity {
             label.setGravity(Gravity.CENTER);
             item.addView(label, new LinearLayout.LayoutParams(-1, -2));
             item.setContentDescription(labels[i]);
-            clickStyle(item, selected ? PANEL2 : 0xFF162128, 12);
+            clickStyle(item, selected ? PANEL2 : 0xFF202029, 12);
             item.setOnClickListener(v -> selectTab(index));
             nav.addView(item, new LinearLayout.LayoutParams(-1, 0, 1));
             if (i != labels.length - 1) space(nav, 4);
         }
-        content.addView(nav, new LinearLayout.LayoutParams(dp(105), -1));
+        content.addView(nav, new LinearLayout.LayoutParams(dp(88), -1));
         space(content, 10);
         page = column();
         content.addView(page, new LinearLayout.LayoutParams(0, -1, 1));
@@ -307,47 +315,43 @@ public class MainActivity extends Activity {
         page.addView(header, new LinearLayout.LayoutParams(-1, dp(29)));
         space(page, 7);
 
-        // Tek kart; dar 800x480 ekranlarda da kontroller aynı yerde kalır.
         LinearLayout player = card();
-        LinearLayout upper = row();
-        upper.setGravity(Gravity.CENTER_VERTICAL);
+        playerPanel = player;
+        player.setOrientation(LinearLayout.HORIZONTAL);
+        player.setGravity(Gravity.CENTER_VERTICAL);
         FrameLayout cover = new FrameLayout(this);
-        GradientDrawable artBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFF31534F, 0xFF192B35, 0xFF17343C});
-        artBg.setCornerRadius(dp(16));
-        cover.setBackground(artBg);
+        cover.setBackground(shape(0xFF37313F, 22));
         cover.setClipToOutline(true);
-        artworkFallback = text("♫", compact ? 52 : 70, ACCENT, true);
+        artworkFallback = text("♫", 76, INK, true);
         artworkFallback.setGravity(Gravity.CENTER);
         cover.addView(artworkFallback, new FrameLayout.LayoutParams(-1, -1));
         artwork = new ImageView(this);
         artwork.setScaleType(ImageView.ScaleType.CENTER_CROP);
         artwork.setVisibility(View.GONE);
         cover.addView(artwork, new FrameLayout.LayoutParams(-1, -1));
-        int imageSize = compact ? 88 : 136;
-        upper.addView(cover, new LinearLayout.LayoutParams(dp(imageSize), dp(imageSize)));
-        space(upper, 15);
+        int imageSize = Math.max(90, Math.min(dp(245), Math.min(getResources().getDisplayMetrics().widthPixels / 3, getResources().getDisplayMetrics().heightPixels / 2)));
+        player.addView(cover, new LinearLayout.LayoutParams(imageSize, imageSize));
+        space(player, 22);
         LinearLayout info = column();
         info.setGravity(Gravity.CENTER_VERTICAL);
-        source = line("KAYNAK BEKLENİYOR", 12, ACCENT, true);
+        player.addView(info, new LinearLayout.LayoutParams(0, -1, 1));
+        source = line("ŞİMDİ ÇALIYOR", 12, MUTED, true);
         info.addView(source);
-        space(info, 7);
-        song = line("Müzik bekleniyor", compact ? 24 : 31, INK, true);
+        space(info, 9);
+        song = text("Müzik bekleniyor", compact ? 23 : 29, INK, true);
+        song.setMaxLines(2); song.setEllipsize(TextUtils.TruncateAt.END);
         info.addView(song);
-        space(info, 6);
-        artist = line("Telefonunu bağla", 17, MUTED, false);
-        info.addView(artist);
         space(info, 5);
+        artist = line("Telefonunu bağla", 18, MUTED, false);
+        info.addView(artist);
         album = line("", 13, MUTED, false);
         info.addView(album);
-        upper.addView(info, new LinearLayout.LayoutParams(0, -1, 1));
-        player.addView(upper, new LinearLayout.LayoutParams(-1, 0, 1));
-        space(player, 6);
+        space(info, 12);
 
         progress = new SeekBar(this);
         progress.setMax(1000);
-        progress.setProgressTintList(ColorStateList.valueOf(ACCENT));
-        progress.setThumbTintList(ColorStateList.valueOf(ACCENT));
+        progress.setProgressTintList(ColorStateList.valueOf(INK));
+        progress.setThumbTintList(ColorStateList.valueOf(INK));
         progress.setProgressBackgroundTintList(ColorStateList.valueOf(LINE));
         progress.setPadding(dp(1), 0, dp(1), 0);
         progress.setContentDescription("Şarkı konumu");
@@ -358,26 +362,31 @@ public class MainActivity extends Activity {
             }
             @Override public void onStartTrackingTouch(SeekBar s) { dragging = true; }
             @Override public void onStopTrackingTouch(SeekBar s) {
-                if (length > 0) media.seek(length * s.getProgress() / 1000);
+                if (length > 0) {
+                    seekTarget = length * s.getProgress() / 1000;
+                    seekPending = media.seek(seekTarget);
+                    seekUntil = android.os.SystemClock.elapsedRealtime() + 2500;
+                    if (!seekPending) toast("Bu Bluetooth kaynağı ileri sarmayı desteklemiyor");
+                }
                 dragging = false;
             }
         });
-        player.addView(progress, new LinearLayout.LayoutParams(-1, dp(24)));
+        info.addView(progress, new LinearLayout.LayoutParams(-1, dp(24)));
         LinearLayout times = row();
         elapsed = text("—:—", 12, MUTED, false);
         duration = text("—:—", 12, MUTED, false);
         times.addView(elapsed);
         fill(times);
         times.addView(duration);
-        player.addView(times);
-        space(player, 5);
+        info.addView(times);
+        space(info, 8);
 
         LinearLayout controls = row();
         controls.setGravity(Gravity.CENTER);
-        prev = button("‹‹", false, () -> send(KeyEvent.KEYCODE_MEDIA_PREVIOUS));
+        prev = button("|◀", false, () -> send(KeyEvent.KEYCODE_MEDIA_PREVIOUS));
         prev.setContentDescription("Önceki şarkı");
         prev.setTextSize(26 * uiScale);
-        next = button("››", false, () -> send(KeyEvent.KEYCODE_MEDIA_NEXT));
+        next = button("▶|", false, () -> send(KeyEvent.KEYCODE_MEDIA_NEXT));
         next.setTextSize(26 * uiScale);
         next.setContentDescription("Sonraki şarkı");
         play = button("▶", true, () -> {
@@ -388,12 +397,12 @@ public class MainActivity extends Activity {
         });
         play.setTextSize(24 * uiScale);
         int touch = Math.max(dp(48), rawDp(48));
-        controls.addView(prev, new LinearLayout.LayoutParams(dp(86), touch));
-        space(controls, 12);
-        controls.addView(play, new LinearLayout.LayoutParams(dp(126), touch));
-        space(controls, 12);
-        controls.addView(next, new LinearLayout.LayoutParams(dp(86), touch));
-        player.addView(controls, new LinearLayout.LayoutParams(-1, -2));
+        controls.addView(prev, new LinearLayout.LayoutParams(0, touch, 1));
+        space(controls, 5);
+        controls.addView(play, new LinearLayout.LayoutParams(0, touch, 1));
+        space(controls, 5);
+        controls.addView(next, new LinearLayout.LayoutParams(0, touch, 1));
+        info.addView(controls, new LinearLayout.LayoutParams(-1, -2));
         page.addView(player, new LinearLayout.LayoutParams(-1, 0, 1));
         space(page, 7);
 
@@ -511,7 +520,7 @@ public class MainActivity extends Activity {
         space(c, 9);
         c.addView(button("Uyumluluk raporunu kopyala", false, this::report));
         space(c, 7);
-        c.addView(text("RoadOS 1.0-beta • Android API 23+\nCihaz: " + Build.MODEL + " • SDK " + Build.VERSION.SDK_INT, 13, MUTED, false));
+        c.addView(text("RoadOS 2.0-beta • Android API 23+\nCihaz: " + Build.MODEL + " • SDK " + Build.VERSION.SDK_INT, 13, MUTED, false));
         body.addView(c);
     }
 
@@ -527,28 +536,32 @@ public class MainActivity extends Activity {
         artist.setText(!MediaBridge.empty(performer) ? performer : hasTitle ? "Sanatçı bilgisi yok" : "Telefonundan müzik başlat");
         album.setText(MediaBridge.empty(albumTitle) ? "" : albumTitle);
         source.setText(media.hasController() ? "MEDYA OTURUMU • " + appLabel(media.sourcePackage()) : "BLUETOOTH • BEKLENİYOR");
-        if (m != lastArtwork) {
-            lastArtwork = m;
-            artwork.setImageDrawable(null);
-            artwork.setVisibility(View.GONE);
-            artworkFallback.setVisibility(View.VISIBLE);
-            if (m != null) {
+        String key = title + "\n" + performer + "\n" + albumTitle + "\n" + metadata(m, MediaMetadata.METADATA_KEY_ART_URI, MediaMetadata.METADATA_KEY_ALBUM_ART_URI, MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI);
+        Bitmap supplied = null;
+        if (m != null) try {
+            supplied = m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+            if (supplied == null) supplied = m.getBitmap(MediaMetadata.METADATA_KEY_ART);
+            if (supplied == null) supplied = m.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
+        } catch (RuntimeException ignored) {}
+        if (supplied != null) key += "|bitmap:" + supplied.getGenerationId();
+        if (!key.equals(artKey)) {
+            artKey = key; seekPending = false;
+            final int generation = ++artGeneration;
+            final Bitmap original = supplied;
+            final String uri = metadata(m, MediaMetadata.METADATA_KEY_ALBUM_ART_URI, MediaMetadata.METADATA_KEY_ART_URI, MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI);
+            final int seed = (title + performer).hashCode();
+            applyArtwork(null, seed);
+            if (original != null || !uri.isEmpty()) artWorker.execute(() -> {
+                Bitmap result = null;
                 try {
-                    Bitmap bmp = m.getBitmap(MediaMetadata.METADATA_KEY_ART);
-                    if (bmp == null) bmp = m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
-                    if (bmp == null) bmp = m.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
-                    if (bmp != null) {
-                        if (Math.max(bmp.getWidth(), bmp.getHeight()) > 256) {
-                            float scale = 256f / Math.max(bmp.getWidth(), bmp.getHeight());
-                            bmp = Bitmap.createScaledBitmap(bmp, Math.max(1, (int)(bmp.getWidth()*scale)),
-                                    Math.max(1, (int)(bmp.getHeight()*scale)), true);
-                        }
-                        artwork.setImageBitmap(bmp);
-                        artwork.setVisibility(View.VISIBLE);
-                        artworkFallback.setVisibility(View.GONE);
-                    }
-                } catch (RuntimeException ignored) {}
-            }
+                    if (original != null) {
+                        float scale = Math.min(1f, 320f / Math.max(original.getWidth(), original.getHeight()));
+                        result = Bitmap.createScaledBitmap(original, Math.max(1,(int)(original.getWidth()*scale)), Math.max(1,(int)(original.getHeight()*scale)), true);
+                    } else result = readArtwork(uri);
+                } catch (Exception ignored) {}
+                final Bitmap ready = result;
+                handler.post(() -> { if (generation == artGeneration && artwork != null && !isDestroyed()) applyArtwork(ready, seed); });
+            });
         }
         PlaybackState s = media.state();
         boolean playing = s != null && s.getState() == PlaybackState.STATE_PLAYING;
@@ -559,12 +572,50 @@ public class MainActivity extends Activity {
             control.setAlpha(media.canControl() ? 1f : .38f);
         }
         length = m == null ? 0 : Math.max(0, m.getLong(MediaMetadata.METADATA_KEY_DURATION));
-        progress.setEnabled(length > 0 && s != null && (s.getActions() & PlaybackState.ACTION_SEEK_TO) != 0);
-        emptyHint.setText(hasTitle ? "Ses cihazın mevcut oynatıcısından gelir"
+        progress.setEnabled(length > 0 && s != null && media.hasController());
+        emptyHint.setText(hasTitle ? (length <= 0 ? "Süre bilgisi yok" : "İleri sarma: " + (s != null && (s.getActions() & PlaybackState.ACTION_SEEK_TO) != 0 ? "Destekleniyor" : "Deneysel"))
                 : media.hasController() ? "Kaynak bulundu; şarkı verisi bekleniyor"
                 : "Veri yok • Orijinal Bluetooth'u aç");
         updateProgress();
     }
+    private Bitmap readArtwork(String value) throws java.io.IOException {
+        Uri uri = Uri.parse(value);
+        if (!"content".equals(uri.getScheme()) && !"android.resource".equals(uri.getScheme())) return null;
+        android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
+        opts.inJustDecodeBounds = true;
+        try (java.io.InputStream in = getContentResolver().openInputStream(uri)) { android.graphics.BitmapFactory.decodeStream(in, null, opts); }
+        if (opts.outWidth <= 0 || opts.outHeight <= 0) return null;
+        opts.inSampleSize = 1;
+        while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > 640) opts.inSampleSize *= 2;
+        opts.inJustDecodeBounds = false;
+        try (java.io.InputStream in = getContentResolver().openInputStream(uri)) { return android.graphics.BitmapFactory.decodeStream(in, null, opts); }
+    }
+    private void applyArtwork(Bitmap bmp, int seed) {
+        if (artwork == null || playerPanel == null) return;
+        int color = Color.HSVToColor(new float[]{(seed & 0x7fffffff) % 360, .48f, .65f});
+        if (bmp != null) {
+            Bitmap sample = Bitmap.createScaledBitmap(bmp, 8, 8, true);
+            int r=0,g=0,b=0;
+            for (int y=0;y<8;y++) for (int x=0;x<8;x++) { int c=sample.getPixel(x,y); r+=Color.red(c); g+=Color.green(c); b+=Color.blue(c); }
+            color=Color.rgb(r/64,g/64,b/64);
+        }
+        artwork.setImageBitmap(bmp);
+        artwork.setVisibility(bmp == null ? View.GONE : View.VISIBLE);
+        artworkFallback.setVisibility(bmp == null ? View.VISIBLE : View.GONE);
+        GradientDrawable gradient = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{shade(color,.52f), shade(color,.26f), 0xFF16161E});
+        gradient.setCornerRadius(dp(24));
+        if (bmp != null) {
+            Bitmap tiny = Bitmap.createScaledBitmap(bmp, 12, 12, true);
+            android.graphics.drawable.BitmapDrawable blur = new android.graphics.drawable.BitmapDrawable(getResources(), tiny);
+            blur.setGravity(Gravity.FILL); blur.setFilterBitmap(true);
+            GradientDrawable veil = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xB8000000,0xE6101018});
+            playerPanel.setBackground(new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{blur, veil}));
+            playerPanel.setOutlineProvider(new ViewOutlineProvider() { @Override public void getOutline(View v, android.graphics.Outline o) { o.setRoundRect(0,0,v.getWidth(),v.getHeight(),dp(24)); } });
+            playerPanel.setClipToOutline(true);
+        } else playerPanel.setBackground(gradient);
+        artworkFallback.setBackground(shape(shade(color,.8f),22));
+    }
+    private int shade(int c, float factor) { return Color.rgb((int)(Color.red(c)*factor),(int)(Color.green(c)*factor),(int)(Color.blue(c)*factor)); }
     private String metadata(MediaMetadata m, String... keys) {
         if (m != null) for (String key : keys) {
             try { String s = m.getString(key); if (!MediaBridge.empty(s)) return s; }
@@ -579,6 +630,11 @@ public class MainActivity extends Activity {
     private void updateProgress() {
         if (progress == null || dragging) return;
         long pos = media.position(length);
+        if (seekPending) {
+            if (pos >= 0 && Math.abs(pos-seekTarget) < 1800) seekPending = false;
+            else if (android.os.SystemClock.elapsedRealtime() < seekUntil) pos = seekTarget;
+            else { seekPending = false; toast("Konum değişikliği kaynaktan doğrulanamadı"); }
+        }
         elapsed.setText(time(pos));
         duration.setText(length > 0 ? time(length) : "—:—");
         progress.setProgress(length > 0 && pos >= 0 ? (int)Math.min(1000, pos*1000.0/length) : 0);
@@ -667,7 +723,7 @@ public class MainActivity extends Activity {
                 }).setNegativeButton("İptal", null).show();
     }
     private void report() {
-        StringBuilder b = new StringBuilder("RoadOS 1.0-beta uyumluluk raporu\n");
+        StringBuilder b = new StringBuilder("RoadOS 2.0-beta uyumluluk raporu\n");
         b.append("Model: ").append(Build.MODEL).append("\nSDK: ").append(Build.VERSION.SDK_INT)
                 .append("\nAndroid: ").append(Build.VERSION.RELEASE).append("\n")
                 .append(connectionSummary()).append("\n");

@@ -306,18 +306,17 @@ final class MediaBridge {
         }
         return "Bu kaynak denetim komutunu kabul etmedi";
     }
-    void seek(long position) {
-        PlaybackState s = state();
-        if (current != null && s != null && (s.getActions() & PlaybackState.ACTION_SEEK_TO) != 0) {
-            try { current.getTransportControls().seekTo(position); } catch (RuntimeException ignored) {}
-        }
+    boolean seek(long position) {
+        if (current == null || state() == null) return false;
+        try { current.getTransportControls().seekTo(Math.max(0, position)); return true; }
+        catch (RuntimeException ignored) { return false; }
     }
     long position(long length) {
         PlaybackState s = state();
         if (s == null || s.getPosition() < 0) return -1;
         long pos = s.getPosition();
         if (s.getState() == PlaybackState.STATE_PLAYING && s.getLastPositionUpdateTime() > 0)
-            pos += (long)((SystemClock.elapsedRealtime() - s.getLastPositionUpdateTime()) * s.getPlaybackSpeed());
+            pos += (long)(Math.max(0, SystemClock.elapsedRealtime() - s.getLastPositionUpdateTime()) * s.getPlaybackSpeed());
         return Math.max(0, length > 0 ? Math.min(length, pos) : pos);
     }
 }
